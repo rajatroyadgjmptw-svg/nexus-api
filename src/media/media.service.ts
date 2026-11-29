@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { del, put } from '@vercel/blob';
 import * as sharp from 'sharp';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -29,6 +30,8 @@ export class MediaService {
   private s3: S3Client;
   private bucket: string;
   private cdnBase: string;
+  private blobToken?: string;
+  private useBlob: boolean;
 
   constructor(private config: ConfigService) {
     this.s3 = new S3Client({
@@ -41,7 +44,45 @@ export class MediaService {
       forcePathStyle: true,
     });
     this.bucket = config.get('S3_BUCKET', 'nexus-media');
-    this.cdnBase = config.get('CDN_BASE_URL', 'http://localhost:3001/uploads');
+    this.blobToken = config.get<string>('BLOB_READ_WRITE_TOKEN');
+    this.useBlob = Boolean(this.blobToken);
+    this.cdnBase = config
+      .get('CDN_BASE_URL', this.useBlob ? '' : 'http://localhost:3001/uploads')
+      .replace(/\/+$/, '');
+  }
+
+  /**
+   * Writes an object to Vercel Blob when BLOB_READ_WRITE_TOKEN is present
+   * (production), otherwise to the S3-compatible store used locally.
+   */
+  private async storeObject(
+    key: string,
+    body: Buffer,
+    contentType: string,
+    cacheControl = 'public, max-age=31536000',
+  ): Promise<string> {
+    if (this.useBlob) {
+      const result = await put(key, body, {
+        access: 'public',
+        token: this.blobToken,
+        contentType,
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        cacheControlMaxAge: 31536000,
+      });
+      return result.url;
+    }
+
+    await this.s3.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        CacheControl: cacheControl,
+      }),
+    );
+    return `${this.cdnBase}/${key}`;
   }
 
   async uploadImage(
@@ -50,7 +91,7 @@ export class MediaService {
     options: { width?: number; height?: number; quality?: number } = {},
   ): Promise<string> {
     const { width, height, quality = 85 } = options;
-    
+
     let processedBuffer = sharp(buffer).jpeg({ quality });
     if (width || height) {
       processedBuffer = processedBuffer.resize(width, height, { fit: 'cover', withoutEnlargement: true });
@@ -62,29 +103,12 @@ export class MediaService {
       throw new BadRequestException('This file could not be processed as an image.');
     }
 
-    const key = `${folder}/${uuidv4()}.jpg`;
-    await this.s3.send(new PutObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
-      Body: finalBuffer,
-      ContentType: 'image/jpeg',
-      CacheControl: 'public, max-age=31536000',
-    }));
-
-    return `${this.cdnBase}/${key}`;
+    return this.storeObject(`${folder}/${uuidv4()}.jpg`, finalBuffer, 'image/jpeg');
   }
 
   async uploadVideo(buffer: Buffer, folder: string, originalMimeType: string): Promise<string> {
     const type = VIDEO_TYPES[originalMimeType] ?? VIDEO_TYPES['video/mp4'];
-    const key = `${folder}/${uuidv4()}.${type.ext}`;
-    await this.s3.send(new PutObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
-      Body: buffer,
-      ContentType: type.contentType,
-      CacheControl: 'public, max-age=31536000',
-    }));
-    return `${this.cdnBase}/${key}`;
+    return this.storeObject(`${folder}/${uuidv4()}.${type.ext}`, buffer, type.contentType);
   }
 
   async uploadAudio(
@@ -93,14 +117,7 @@ export class MediaService {
     originalMimeType = 'audio/webm',
   ): Promise<string> {
     const type = AUDIO_TYPES[originalMimeType] ?? AUDIO_TYPES['audio/webm'];
-    const key = `${folder}/${uuidv4()}.${type.ext}`;
-    await this.s3.send(new PutObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
-      Body: buffer,
-      ContentType: type.contentType,
-    }));
-    return `${this.cdnBase}/${key}`;
+    return this.storeObject(`${folder}/${uuidv4()}.${type.ext}`, buffer, type.contentType);
   }
 
   /** Upload a server-rendered artefact (HLS segment, playlist, poster). */
@@ -110,14 +127,7 @@ export class MediaService {
     contentType: string,
     cacheControl = 'public, max-age=31536000, immutable',
   ): Promise<string> {
-    await this.s3.send(new PutObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
-      Body: buffer,
-      ContentType: contentType,
-      CacheControl: cacheControl,
-    }));
-    return `${this.cdnBase}/${key}`;
+    return this.storeObject(key, buffer, contentType, cacheControl);
   }
 
   get publicPrefix(): string {
@@ -126,6 +136,10 @@ export class MediaService {
 
   async deleteFile(url: string) {
     try {
+      if (this.useBlob) {
+        await del(url, { token: this.blobToken });
+        return;
+      }
       const key = url.replace(`${this.cdnBase}/`, '');
       await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
     } catch {
@@ -134,6 +148,11 @@ export class MediaService {
   }
 
   async getPresignedUploadUrl(folder: string, contentType: string, expiresIn = 300): Promise<{ uploadUrl: string; fileUrl: string }> {
+    if (this.useBlob) {
+      throw new BadRequestException(
+        'Presigned uploads are not available with the current storage backend. Upload through the media endpoints instead.',
+      );
+    }
     const ext = contentType.split('/')[1] || 'bin';
     const key = `${folder}/${uuidv4()}.${ext}`;
     const uploadUrl = await getSignedUrl(

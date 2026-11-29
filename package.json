@@ -40,6 +40,7 @@
     "@nestjs/throttler": "^5.1.1",
     "@nestjs/websockets": "^10.3.0",
     "@prisma/client": "^5.10.0",
+    "@vercel/blob": "^2.9.0",
     "argon2": "^0.40.3",
     "axios": "^1.6.8",
     "cache-manager": "^5.4.0",

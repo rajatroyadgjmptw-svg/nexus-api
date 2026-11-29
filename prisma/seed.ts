@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { put } from '@vercel/blob';
 import * as argon2 from 'argon2';
 import * as sharp from 'sharp';
 
@@ -110,8 +111,9 @@ function seedSvg({ width, height, label, sub, from, to }: SeedImage): string {
 }
 
 async function prepareSeedImages() {
+  const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
   const endpoint = process.env.S3_ENDPOINT;
-  const s3 = endpoint
+  const s3 = !blobToken && endpoint
     ? new S3Client({
         region: process.env.S3_REGION ?? 'us-east-1',
         endpoint,
@@ -127,27 +129,45 @@ async function prepareSeedImages() {
 
   for (const [key, spec] of Object.entries(SEED_IMAGES)) {
     const buffer = await sharp(Buffer.from(seedSvg(spec))).jpeg({ quality: 88 }).toBuffer();
-    if (!s3) {
-      seedAssetUrls.set(key, `data:image/jpeg;base64,${buffer.toString('base64')}`);
-      continue;
+
+    if (blobToken) {
+      try {
+        const { url } = await put(key, buffer, {
+          access: 'public',
+          token: blobToken,
+          contentType: 'image/jpeg',
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          cacheControlMaxAge: 31536000,
+        });
+        seedAssetUrls.set(key, url);
+        continue;
+      } catch (error) {
+        console.warn(
+          `Seed media upload to Vercel Blob failed for ${key}; falling back to an inline image. ${(error as Error).message}`,
+        );
+      }
+    } else if (s3) {
+      try {
+        await s3.send(
+          new PutObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            Body: buffer,
+            ContentType: 'image/jpeg',
+            CacheControl: 'public, max-age=31536000',
+          }),
+        );
+        seedAssetUrls.set(key, `${CDN_BASE}/${key}`);
+        continue;
+      } catch (error) {
+        console.warn(
+          `Seed media upload failed for ${key}; falling back to an inline image. ${(error as Error).message}`,
+        );
+      }
     }
-    try {
-      await s3.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: key,
-          Body: buffer,
-          ContentType: 'image/jpeg',
-          CacheControl: 'public, max-age=31536000',
-        }),
-      );
-      seedAssetUrls.set(key, `${CDN_BASE}/${key}`);
-    } catch (error) {
-      console.warn(
-        `Seed media upload failed for ${key}; falling back to an inline image. ${(error as Error).message}`,
-      );
-      seedAssetUrls.set(key, `data:image/jpeg;base64,${buffer.toString('base64')}`);
-    }
+
+    seedAssetUrls.set(key, `data:image/jpeg;base64,${buffer.toString('base64')}`);
   }
 }
 
