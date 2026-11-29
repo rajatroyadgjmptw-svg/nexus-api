@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
   BadRequestException,
   ConflictException,
@@ -28,6 +29,8 @@ const RESERVED_USERNAMES = new Set([
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private prisma: PrismaService,
     private jwt: JwtService,
@@ -232,7 +235,17 @@ export class AuthService {
       data: { userId, type: OtpType.EMAIL_VERIFY, code, expiresAt },
     });
 
-    await this.emailService.sendVerificationEmail(email, code);
+    try {
+      await this.emailService.sendVerificationEmail(email, code);
+      return { delivered: this.emailService.isConfigured, code };
+    } catch (error) {
+      this.logger.error(
+        `Verification email to ${email} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return { delivered: false, code };
+    }
   }
 
   async verifyEmail(userId: string, code: string) {

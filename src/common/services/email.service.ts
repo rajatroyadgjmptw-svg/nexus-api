@@ -50,6 +50,10 @@ export class EmailService {
     });
   }
 
+  get isConfigured(): boolean {
+    return this.provider !== 'none';
+  }
+
   private async send(to: string, subject: string, html: string) {
     if (this.provider === 'none') {
       const code = html.match(/letter-spacing:12px;[^>]*>(\d{6})</)?.[1] ?? 'unknown';

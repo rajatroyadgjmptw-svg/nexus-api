@@ -112,8 +112,13 @@ export class AuthController {
   @ApiBearerAuth()
   @Throttle({ default: { ttl: 60000, limit: 3 } })
   async sendEmailVerification(@GetUser('id') userId: string, @GetUser('email') email: string) {
-    await this.authService.sendEmailVerification(userId, email);
-    return { message: 'Verification email sent.' };
+    const { delivered, code } = await this.authService.sendEmailVerification(userId, email);
+    if (delivered) return { message: 'Verification email sent.' };
+    return {
+      message:
+        'Email delivery is unavailable right now. Enter the code below to verify your account.',
+      code,
+    };
   }
 
   @Post('verify-email')
