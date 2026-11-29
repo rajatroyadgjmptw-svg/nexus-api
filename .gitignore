@@ -1,0 +1,16 @@
+# Nexus API — dependencies, build output and local secrets
+node_modules/
+dist/
+coverage/
+*.log
+npm-debug.log*
+.DS_Store
+
+# Environment files (never commit real credentials)
+.env
+.env.*
+!.env.example
+
+# Local uploads and generated media
+uploads/
+tmp/

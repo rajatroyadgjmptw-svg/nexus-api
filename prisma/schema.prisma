@@ -1,0 +1,923 @@
+// Prisma Schema — Nexus Social Platform
+// Run: npx prisma generate && npx prisma migrate dev
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════
+// USERS & AUTHENTICATION
+// ═══════════════════════════════════════
+
+model User {
+  id           String  @id @default(uuid())
+  username     String  @unique @db.VarChar(30)
+  displayName  String  @db.VarChar(100)
+  email        String? @unique @db.VarChar(255)
+  phone        String? @unique @db.VarChar(20)
+  passwordHash String? @db.VarChar(255)
+  googleId     String? @unique @db.VarChar(255)
+
+  avatarUrl   String?
+  coverUrl    String?
+  bio         String?  @db.Text
+  website     String?  @db.VarChar(255)
+  country     String?  @db.VarChar(2)
+  location    String?  @db.VarChar(100)
+  dateOfBirth DateTime
+  gender      String?  @db.VarChar(20)
+
+  profileMode ProfileMode @default(PUBLIC)
+  isVerified  Boolean     @default(false)
+  isVip       Boolean     @default(false)
+  isSuspended Boolean     @default(false)
+  isAdmin     Boolean     @default(false)
+  isCreator   Boolean     @default(false)
+
+  emailVerified Boolean @default(false)
+  phoneVerified Boolean @default(false)
+
+  twoFaEnabled Boolean @default(false)
+  twoFaSecret  String?
+
+  language String @default("en") @db.VarChar(10)
+  theme    String @default("dark") @db.VarChar(10)
+
+  // Privacy, presence & customization
+  socialLinks         Json      @default("{}")
+  showActivityStatus  Boolean   @default(true)
+  allowFriendRequests Boolean   @default(true)
+  allowMessagesFrom   String    @default("everyone") @db.VarChar(20)
+  lastActiveAt        DateTime?
+
+  followerCount  Int    @default(0)
+  followingCount Int    @default(0)
+  friendCount    Int    @default(0)
+  postCount      Int    @default(0)
+  totalViews     BigInt @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  sessions                 UserSession[]
+  posts                    Post[]
+  comments                 Comment[]
+  likes                    Like[]
+  saves                    Save[]
+  bookmarkCollections      BookmarkCollection[]
+  storyHighlights          StoryHighlight[]
+  reelViews                ReelView[]
+  sentFriendRequests       FriendRequest[]       @relation("SentFriendRequests")
+  receivedFriendRequests   FriendRequest[]       @relation("ReceivedFriendRequests")
+  following                Follow[]              @relation("UserFollowing")
+  followers                Follow[]              @relation("UserFollowers")
+  blockedUsers             Block[]               @relation("UserBlocking")
+  blockedBy                Block[]               @relation("UserBlockedBy")
+  sentMessages             Message[]
+  conversationMemberships  ConversationMember[]
+  notifications            Notification[]
+  creatorProfile           CreatorProfile?
+  vipMembership            VipMembership?
+  adCampaigns              AdCampaign[]
+  listeningRoomsHosted     ListeningRoom[]       @relation("RoomHost")
+  listeningRoomMemberships ListeningRoomMember[]
+  groupsOwned              Group[]               @relation("GroupOwner")
+  groupMemberships         GroupMember[]
+  groupJoinRequests        GroupJoinRequest[]
+  groupEventsCreated       GroupEvent[]          @relation("GroupEventCreator")
+  groupEventRsvps          GroupEventAttendee[]
+  lists                    UserList[]
+  listMemberships          UserListMember[]
+  searchQueries            SearchQuery[]
+  otpVerifications         OtpVerification[]
+
+  @@index([username])
+  @@index([email])
+  @@index([phone])
+  @@index([createdAt])
+  @@map("users")
+}
+
+enum ProfileMode {
+  PUBLIC
+  PRIVATE
+  CREATOR
+}
+
+model UserSession {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceName   String?  @db.VarChar(255)
+  deviceType   String?  @db.VarChar(50)
+  ipAddress    String?
+  userAgent    String?  @db.Text
+  tokenHash    String   @db.VarChar(255)
+  lastActiveAt DateTime @default(now())
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@map("user_sessions")
+}
+
+model OtpVerification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      OtpType
+  code      String   @db.VarChar(10)
+  expiresAt DateTime
+  verified  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, type])
+  @@map("otp_verifications")
+}
+
+enum OtpType {
+  EMAIL_VERIFY
+  PHONE_VERIFY
+  PASSWORD_RESET
+  TWO_FA
+}
+
+// ═══════════════════════════════════════
+// SOCIAL GRAPH
+// ═══════════════════════════════════════
+
+model Follow {
+  followerId  String
+  followingId String
+  follower    User     @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following   User     @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@id([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+  @@map("follows")
+}
+
+model FriendRequest {
+  id         String              @id @default(uuid())
+  senderId   String
+  receiverId String
+  sender     User                @relation("SentFriendRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User                @relation("ReceivedFriendRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+  status     FriendRequestStatus @default(PENDING)
+  createdAt  DateTime            @default(now())
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status])
+  @@map("friend_requests")
+}
+
+enum FriendRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+model Block {
+  blockerId String
+  blockedId String
+  blocker   User     @relation("UserBlocking", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("UserBlockedBy", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@map("blocks")
+}
+
+// ═══════════════════════════════════════
+// POSTS, REELS & STORIES
+// ═══════════════════════════════════════
+
+model Post {
+  id              String      @id @default(uuid())
+  authorId        String
+  author          User        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  type            PostType
+  caption         String?     @db.Text
+  mediaUrls       Json        @default("[]")
+  thumbnailUrl    String?
+  musicId         String?
+  music           MusicTrack? @relation(fields: [musicId], references: [id])
+  visibility      Visibility  @default(PUBLIC)
+  isStory         Boolean     @default(false)
+  storyExpiresAt  DateTime?
+  location        String?     @db.VarChar(255)
+  tags            Json        @default("[]")
+  hashtags        Json        @default("[]")
+  viewCount       BigInt      @default(0)
+  likeCount       Int         @default(0)
+  commentCount    Int         @default(0)
+  shareCount      Int         @default(0)
+  saveCount       Int         @default(0)
+  repostCount     Int         @default(0)
+  durationSeconds Int?
+  isScheduled     Boolean     @default(false)
+  scheduledAt     DateTime?
+  publishedAt     DateTime?
+  editedAt        DateTime?
+  isDraft         Boolean     @default(false)
+  aspectRatio     String?     @db.VarChar(20)
+
+  // Phase 4: group-scoped posts stay inside their community feed
+  groupId String?
+  group   Group?  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // Phase 3: reels, transcoding and audio attribution
+  hlsUrl           String?
+  processingStatus MediaProcessingStatus @default(NONE)
+  processingError  String?               @db.Text
+  editSpec         Json?
+  audioTitle       String?               @db.VarChar(255)
+  audioArtist      String?               @db.VarChar(255)
+  watchTimeMs      BigInt                @default(0)
+  remixOfId        String?
+  remixOf          Post?                 @relation("ReelRemixes", fields: [remixOfId], references: [id], onDelete: SetNull)
+  remixes          Post[]                @relation("ReelRemixes")
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  repostOfId String?
+  repostOf   Post?    @relation("PostReposts", fields: [repostOfId], references: [id], onDelete: Cascade)
+  reposts    Post[]   @relation("PostReposts")
+
+  comments   Comment[]
+  saves      Save[]
+  storyViews StoryView[]
+  reelViews  ReelView[]
+  mediaJobs  MediaJob[]
+
+  @@unique([authorId, repostOfId])
+  @@index([authorId, createdAt])
+  @@index([type, visibility, createdAt])
+  @@index([type, processingStatus, publishedAt])
+  @@index([isStory, storyExpiresAt])
+  @@index([publishedAt])
+  @@index([visibility, isDraft, publishedAt])
+  @@index([authorId, isDraft, publishedAt])
+  @@index([authorId, isStory, storyExpiresAt])
+  @@index([musicId])
+  @@index([remixOfId])
+  @@index([groupId, publishedAt])
+  @@map("posts")
+}
+
+enum PostType {
+  PHOTO
+  VIDEO
+  REEL
+  STORY
+  TEXT
+}
+
+enum Visibility {
+  PUBLIC
+  FOLLOWERS
+  FRIENDS
+  CLOSE_FRIENDS
+  PRIVATE
+}
+
+model Comment {
+  id        String    @id @default(uuid())
+  postId    String
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies   Comment[] @relation("CommentReplies")
+  content   String    @db.Text
+  likeCount Int       @default(0)
+  editedAt  DateTime?
+  isDeleted Boolean   @default(false)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([postId, createdAt])
+  @@index([parentId])
+  @@map("comments")
+}
+
+model Like {
+  userId     String
+  targetId   String
+  targetType LikeTarget
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime   @default(now())
+
+  @@id([userId, targetId, targetType])
+  @@index([targetId, targetType])
+  @@map("likes")
+}
+
+enum LikeTarget {
+  POST
+  COMMENT
+  REEL
+  STORY
+}
+
+model Save {
+  userId       String
+  postId       String
+  collectionId String?
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post         Post                @relation(fields: [postId], references: [id], onDelete: Cascade)
+  collection   BookmarkCollection? @relation(fields: [collectionId], references: [id])
+  createdAt    DateTime            @default(now())
+
+  @@id([userId, postId])
+  @@map("saves")
+}
+
+model BookmarkCollection {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(100)
+  isPrivate Boolean  @default(true)
+  saves     Save[]
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("bookmark_collections")
+}
+
+model StoryView {
+  postId   String
+  userId   String
+  post     Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  viewedAt DateTime @default(now())
+
+  @@id([postId, userId])
+  @@map("story_views")
+}
+
+// ─────────────────────────────────────────────────────────────
+// PHASE 3: REELS, TRANSCODE JOBS & WATCH ANALYTICS
+// ─────────────────────────────────────────────────────────────
+
+enum MediaProcessingStatus {
+  NONE
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum MediaJobStatus {
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+}
+
+model ReelView {
+  id        String   @id @default(uuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  watchMs   Int
+  completed Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([postId, createdAt])
+  @@index([userId, createdAt])
+  @@map("reel_views")
+}
+
+model MediaJob {
+  id          String         @id @default(uuid())
+  postId      String
+  post        Post           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  kind        String         @default("REEL_RENDER") @db.VarChar(40)
+  status      MediaJobStatus @default(QUEUED)
+  attempts    Int            @default(0)
+  maxAttempts Int            @default(3)
+  error       String?        @db.Text
+  runAfter    DateTime       @default(now())
+  lockedAt    DateTime?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status, runAfter])
+  @@index([postId])
+  @@map("media_jobs")
+}
+
+model StoryHighlight {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String   @db.VarChar(50)
+  coverUrl  String?
+  storyIds  Json     @default("[]")
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("story_highlights")
+}
+
+// ═══════════════════════════════════════
+// MESSAGING
+// ═══════════════════════════════════════
+
+model Conversation {
+  id            String               @id @default(uuid())
+  type          ConversationType     @default(DIRECT)
+  name          String?              @db.VarChar(100)
+  avatarUrl     String?
+  createdById   String?
+  createdAt     DateTime             @default(now())
+  // Phase 5: one row per direct pair, sorted "minId:maxId".
+  directKey     String?              @unique
+  lastMessageAt DateTime?
+  groupId       String?              @unique
+  group         Group?               @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  members       ConversationMember[]
+  messages      Message[]
+
+  @@index([lastMessageAt])
+  @@map("conversations")
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+model ConversationMember {
+  conversationId String
+  userId         String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           MemberRole   @default(MEMBER)
+  joinedAt       DateTime     @default(now())
+  lastReadAt     DateTime?
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+enum MemberRole {
+  MEMBER
+  ADMIN
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  type           MessageType  @default(TEXT)
+  content        String?      @db.Text
+  mediaUrl       String?
+  replyToId      String?
+  replyTo        Message?     @relation("MessageReplies", fields: [replyToId], references: [id])
+  replies        Message[]    @relation("MessageReplies")
+  isEdited       Boolean      @default(false)
+  isDeleted      Boolean      @default(false)
+  readBy         Json         @default("[]")
+  reactions      Json         @default("{}")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  AUDIO
+  FILE
+  VOICE
+  SYSTEM
+}
+
+// ═══════════════════════════════════════
+// MUSIC
+// ═══════════════════════════════════════
+
+model MusicTrack {
+  id              String   @id @default(uuid())
+  title           String   @db.VarChar(255)
+  artist          String   @db.VarChar(255)
+  album           String?  @db.VarChar(255)
+  durationSeconds Int
+  coverUrl        String?
+  streamUrl       String?
+  genre           String?  @db.VarChar(100)
+  releaseYear     Int?
+  playCount       BigInt   @default(0)
+  isLicensed      Boolean  @default(true)
+  provider        String?  @db.VarChar(100)
+  isrc            String?  @unique @db.VarChar(20)
+  createdAt       DateTime @default(now())
+
+  posts            Post[]
+  playlistTracks   PlaylistTrack[]
+  roomCurrentTrack ListeningRoom[]
+
+  @@index([title, artist])
+  @@index([genre])
+  @@map("music_tracks")
+}
+
+model Playlist {
+  id          String   @id @default(uuid())
+  userId      String
+  title       String   @db.VarChar(255)
+  description String?  @db.Text
+  coverUrl    String?
+  isPublic    Boolean  @default(true)
+  trackCount  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tracks PlaylistTrack[]
+
+  @@index([userId, createdAt])
+  @@map("playlists")
+}
+
+model PlaylistTrack {
+  playlistId String
+  trackId    String
+  playlist   Playlist   @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track      MusicTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  position   Int
+  addedAt    DateTime   @default(now())
+
+  @@id([playlistId, trackId])
+  @@index([playlistId, position])
+  @@map("playlist_tracks")
+}
+
+model ListeningRoom {
+  id               String      @id @default(uuid())
+  hostId           String
+  host             User        @relation("RoomHost", fields: [hostId], references: [id], onDelete: Cascade)
+  name             String      @db.VarChar(100)
+  description      String?     @db.Text
+  isPublic         Boolean     @default(true)
+  currentTrackId   String?
+  currentTrack     MusicTrack? @relation(fields: [currentTrackId], references: [id])
+  playbackPosition Int         @default(0)
+  isPlaying        Boolean     @default(false)
+  memberCount      Int         @default(0)
+  createdAt        DateTime    @default(now())
+
+  members ListeningRoomMember[]
+
+  @@index([isPublic, createdAt])
+  @@map("listening_rooms")
+}
+
+model ListeningRoomMember {
+  roomId   String
+  userId   String
+  room     ListeningRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     RoomRole      @default(LISTENER)
+  joinedAt DateTime      @default(now())
+
+  @@id([roomId, userId])
+  @@map("listening_room_members")
+}
+
+enum RoomRole {
+  HOST
+  MODERATOR
+  LISTENER
+}
+
+// ═══════════════════════════════════════
+// GROUPS & COMMUNITIES
+// ═══════════════════════════════════════
+
+model Group {
+  id          String    @id @default(uuid())
+  slug        String    @unique @db.VarChar(120)
+  name        String    @db.VarChar(100)
+  description String?   @db.Text
+  avatarUrl   String?
+  coverUrl    String?
+  type        GroupType @default(PUBLIC)
+  ownerId     String
+  owner       User      @relation("GroupOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  memberCount Int       @default(0)
+  postCount   Int       @default(0)
+  rules       String?   @db.Text
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  members      GroupMember[]
+  posts        Post[]
+  joinRequests GroupJoinRequest[]
+  events       GroupEvent[]
+  conversation Conversation?
+
+  @@index([type, createdAt])
+  @@index([type, memberCount])
+  @@index([ownerId])
+  @@map("groups")
+}
+
+enum GroupType {
+  PUBLIC
+  PRIVATE
+  CREATOR
+  FAN_CLUB
+}
+
+model GroupMember {
+  groupId  String
+  userId   String
+  group    Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     GroupRole @default(MEMBER)
+  joinedAt DateTime  @default(now())
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("group_members")
+}
+
+enum GroupRole {
+  MEMBER
+  MODERATOR
+  ADMIN
+  OWNER
+}
+
+model GroupJoinRequest {
+  id        String          @id @default(uuid())
+  groupId   String
+  group     Group           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    GroupJoinStatus @default(PENDING)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@unique([groupId, userId])
+  @@index([groupId, status])
+  @@index([userId, status])
+  @@map("group_join_requests")
+}
+
+enum GroupJoinStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model GroupEvent {
+  id          String               @id @default(uuid())
+  groupId     String
+  group       Group                @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  creatorId   String
+  creator     User                 @relation("GroupEventCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  title       String               @db.VarChar(140)
+  description String?              @db.Text
+  startsAt    DateTime
+  endsAt      DateTime?
+  location    String?              @db.VarChar(255)
+  isOnline    Boolean              @default(false)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  attendees   GroupEventAttendee[]
+
+  @@index([groupId, startsAt])
+  @@map("group_events")
+}
+
+model GroupEventAttendee {
+  eventId   String
+  userId    String
+  event     GroupEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    EventRsvp  @default(GOING)
+  createdAt DateTime   @default(now())
+
+  @@id([eventId, userId])
+  @@index([userId])
+  @@map("group_event_attendees")
+}
+
+enum EventRsvp {
+  GOING
+  INTERESTED
+  NOT_GOING
+}
+
+model UserList {
+  id             String           @id @default(uuid())
+  ownerId        String
+  owner          User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name           String           @db.VarChar(60)
+  description    String?          @db.VarChar(200)
+  isCloseFriends Boolean          @default(false)
+  memberCount    Int              @default(0)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  members        UserListMember[]
+
+  @@unique([ownerId, name])
+  @@index([ownerId, createdAt])
+  @@map("user_lists")
+}
+
+model UserListMember {
+  listId  String
+  userId  String
+  list    UserList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addedAt DateTime @default(now())
+
+  @@id([listId, userId])
+  @@index([userId])
+  @@map("user_list_members")
+}
+
+model SearchQuery {
+  id        String   @id @default(uuid())
+  query     String   @db.VarChar(80)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([query, createdAt])
+  @@map("search_queries")
+}
+
+// ═══════════════════════════════════════
+// NOTIFICATIONS
+// ═══════════════════════════════════════
+
+model Notification {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       String   @db.VarChar(50)
+  actorId    String?
+  targetId   String?
+  targetType String?  @db.VarChar(50)
+  message    String?  @db.Text
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+// ═══════════════════════════════════════
+// ADVERTISING
+// ═══════════════════════════════════════
+
+model AdCampaign {
+  id              String    @id @default(uuid())
+  advertiserId    String
+  advertiser      User      @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  name            String    @db.VarChar(255)
+  status          AdStatus  @default(DRAFT)
+  type            AdType
+  budgetTotal     Decimal   @db.Decimal(12, 2)
+  budgetDaily     Decimal?  @db.Decimal(12, 2)
+  currency        String    @default("USD") @db.VarChar(3)
+  startDate       DateTime?
+  endDate         DateTime?
+  targetCountries Json      @default("[]")
+  targetInterests Json      @default("[]")
+  targetAgeMin    Int?
+  targetAgeMax    Int?
+  impressions     BigInt    @default(0)
+  clicks          BigInt    @default(0)
+  spend           Decimal   @default(0) @db.Decimal(12, 2)
+  creativeUrl     String?
+  creativeType    String?   @db.VarChar(20)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([advertiserId, status])
+  @@map("ad_campaigns")
+}
+
+enum AdStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  PAUSED
+  COMPLETED
+  REJECTED
+}
+
+enum AdType {
+  POST_PROMOTION
+  REEL_PROMOTION
+  CHANNEL_PROMOTION
+  DISPLAY
+}
+
+// ═══════════════════════════════════════
+// CREATOR MONETIZATION
+// ═══════════════════════════════════════
+
+model CreatorProfile {
+  userId          String        @id
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status          CreatorStatus @default(PENDING)
+  totalEarnings   Decimal       @default(0) @db.Decimal(12, 2)
+  pendingPayout   Decimal       @default(0) @db.Decimal(12, 2)
+  payoutMethod    String?       @db.VarChar(50)
+  payoutDetails   Json?
+  subscriberCount Int           @default(0)
+  totalViews      BigInt        @default(0)
+  watchTimeHours  Decimal       @default(0) @db.Decimal(10, 2)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("creator_profiles")
+}
+
+enum CreatorStatus {
+  PENDING
+  APPROVED
+  SUSPENDED
+}
+
+model VipMembership {
+  id                   String           @id @default(uuid())
+  userId               String           @unique
+  user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan                 VipPlan
+  status               MembershipStatus @default(ACTIVE)
+  startedAt            DateTime         @default(now())
+  expiresAt            DateTime
+  price                Decimal          @db.Decimal(8, 2)
+  currency             String           @default("USD") @db.VarChar(3)
+  stripeSubscriptionId String?
+
+  @@map("vip_memberships")
+}
+
+enum VipPlan {
+  MONTHLY
+  ANNUAL
+}
+
+enum MembershipStatus {
+  ACTIVE
+  CANCELLED
+  EXPIRED
+}
+
+// ═══════════════════════════════════════
+// REPORTS & MODERATION
+// ═══════════════════════════════════════
+
+model Report {
+  id         String       @id @default(uuid())
+  reporterId String
+  targetId   String
+  targetType String       @db.VarChar(50)
+  reason     String       @db.VarChar(100)
+  details    String?      @db.Text
+  status     ReportStatus @default(PENDING)
+  resolvedBy String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([status, createdAt])
+  @@map("reports")
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
