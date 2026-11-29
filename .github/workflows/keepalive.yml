@@ -1,7 +1,8 @@
 name: API keepalive
 
 # Render free web services spin down after inactivity. Pinging every 10 minutes
-# keeps the API warm so the first request from a visitor is not delayed.
+# keeps the API warm so the first request from a visitor is not delayed. This
+# uses the DB-free liveness route so Neon can scale to zero and save CU-hours.
 
 on:
   schedule:
@@ -15,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Ping Render health endpoint
+      - name: Ping Render liveness endpoint
         run: |
           curl --fail --silent --show-error --max-time 90 \
-            https://nexus-api-6qdk.onrender.com/v1/health
+            https://nexus-api-6qdk.onrender.com/v1/health/live

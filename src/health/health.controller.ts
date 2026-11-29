@@ -9,6 +9,17 @@ import { PrismaService } from '../prisma/prisma.service';
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Get('live')
+  @ApiOperation({ summary: 'Liveness check without database access' })
+  live() {
+    return {
+      status: 'ok',
+      uptime: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+      version: process.env.npm_package_version ?? '1.0.0',
+    };
+  }
+
   @Get()
   @ApiOperation({ summary: 'Liveness and database readiness check' })
   async check() {
