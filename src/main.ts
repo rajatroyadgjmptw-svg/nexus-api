@@ -3,15 +3,20 @@ import { AppModule } from './app.module';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import * as compression from 'compression';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log', 'debug', 'verbose'],
   });
 
   const configService = app.get(ConfigService);
+
+  // Render terminates TLS at its proxy; trust one hop so rate limiting uses
+  // the real client IP instead of the proxy address.
+  app.set('trust proxy', 1);
 
   // Graceful shutdown: Prisma and sockets close cleanly on SIGTERM.
   app.enableShutdownHooks();
