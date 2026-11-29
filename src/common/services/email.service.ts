@@ -1,26 +1,45 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import axios from 'axios';
 import * as nodemailer from 'nodemailer';
+
+type EmailProvider = 'brevo' | 'smtp' | 'none';
 
 @Injectable()
 export class EmailService {
   private transporter: nodemailer.Transporter;
   private readonly logger = new Logger(EmailService.name);
-  private readonly configured: boolean;
+  private readonly provider: EmailProvider;
+  private readonly brevoKey?: string;
+  private readonly fromAddress: string;
+  private readonly fromName: string;
 
   constructor(private config: ConfigService) {
     const user = config.get<string>('SMTP_USER');
     const pass = config.get<string>('SMTP_PASS');
 
-    this.configured = Boolean(
+    this.brevoKey = config.get<string>('BREVO_API_KEY')?.trim() || undefined;
+
+    const from = config.get<string>('EMAIL_FROM', '"Nexus" <noreply@nexus.social>');
+    const match = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+    this.fromName = (match?.[1] || 'Nexus').replace(/^"|"$/g, '').trim() || 'Nexus';
+    this.fromAddress = (match?.[2] || from).trim();
+
+    const smtpConfigured = Boolean(
       user &&
         pass &&
         pass !== 'change_me' &&
         pass !== 'your_smtp_app_password',
     );
 
-    if (!this.configured) {
-      this.logger.warn('SMTP not configured. Verification codes will be logged in development.');
+    this.provider = this.brevoKey ? 'brevo' : smtpConfigured ? 'smtp' : 'none';
+
+    if (this.provider === 'none') {
+      this.logger.warn(
+        'No email provider configured (set BREVO_API_KEY or SMTP_USER/SMTP_PASS). Verification codes will only be logged.',
+      );
+    } else {
+      this.logger.log(`Email provider: ${this.provider} | From: ${this.fromAddress}`);
     }
 
     this.transporter = nodemailer.createTransport({
@@ -32,9 +51,40 @@ export class EmailService {
   }
 
   private async send(to: string, subject: string, html: string) {
-    if (!this.configured) {
+    if (this.provider === 'none') {
       const code = html.match(/letter-spacing:12px;[^>]*>(\d{6})</)?.[1] ?? 'unknown';
       this.logger.debug(`[EMAIL DEV] To: ${to} | Subject: ${subject} | Code: ${code}`);
+      return;
+    }
+
+    // Render's free tier blocks outbound SMTP ports, so production uses
+    // Brevo's HTTPS API instead of nodemailer.
+    if (this.provider === 'brevo') {
+      try {
+        await axios.post(
+          'https://api.brevo.com/v3/smtp/email',
+          {
+            sender: { name: this.fromName, email: this.fromAddress },
+            to: [{ email: to }],
+            subject,
+            htmlContent: html,
+          },
+          {
+            headers: {
+              'api-key': this.brevoKey,
+              'content-type': 'application/json',
+              accept: 'application/json',
+            },
+            timeout: 15000,
+          },
+        );
+      } catch (error) {
+        const detail = axios.isAxiosError(error)
+          ? JSON.stringify(error.response?.data ?? error.message)
+          : String(error);
+        this.logger.error(`Brevo send failed: ${detail.slice(0, 500)}`);
+        throw new Error('Email delivery failed. Please try again later.');
+      }
       return;
     }
 
