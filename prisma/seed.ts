@@ -240,6 +240,12 @@ const DM_IDS = {
 } as const;
 
 async function main() {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    console.log('Refusing to seed demo data in production.');
+    console.log('Set ALLOW_DEMO_SEED=true only if you really want demo accounts back.');
+    return;
+  }
+
   await prepareSeedImages();
 
   const passwordHash = await argon2.hash(DEMO_PASSWORD, { type: argon2.argon2id });

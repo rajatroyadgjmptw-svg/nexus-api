@@ -14,3 +14,6 @@ npm-debug.log*
 # Local uploads and generated media
 uploads/
 tmp/
+
+# Database dumps (may contain personal data; never commit)
+backups/
