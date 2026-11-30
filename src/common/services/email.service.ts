@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import * as nodemailer from 'nodemailer';
 
-type EmailProvider = 'brevo' | 'smtp' | 'none';
+type EmailProvider = 'webhook' | 'brevo' | 'smtp' | 'none';
 
 @Injectable()
 export class EmailService {
@@ -11,6 +11,8 @@ export class EmailService {
   private readonly logger = new Logger(EmailService.name);
   private readonly provider: EmailProvider;
   private readonly brevoKey?: string;
+  private readonly webhookUrl?: string;
+  private readonly webhookToken?: string;
   private readonly fromAddress: string;
   private readonly fromName: string;
 
@@ -19,6 +21,8 @@ export class EmailService {
     const pass = config.get<string>('SMTP_PASS');
 
     this.brevoKey = config.get<string>('BREVO_API_KEY')?.trim() || undefined;
+    this.webhookUrl = config.get<string>('EMAIL_WEBHOOK_URL')?.trim() || undefined;
+    this.webhookToken = config.get<string>('EMAIL_WEBHOOK_TOKEN')?.trim() || undefined;
 
     const from = config.get<string>('EMAIL_FROM', '"Nexus" <noreply@nexus.social>');
     const match = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
@@ -32,11 +36,17 @@ export class EmailService {
         pass !== 'your_smtp_app_password',
     );
 
-    this.provider = this.brevoKey ? 'brevo' : smtpConfigured ? 'smtp' : 'none';
+    this.provider = this.webhookUrl
+      ? 'webhook'
+      : this.brevoKey
+        ? 'brevo'
+        : smtpConfigured
+          ? 'smtp'
+          : 'none';
 
     if (this.provider === 'none') {
       this.logger.warn(
-        'No email provider configured (set BREVO_API_KEY or SMTP_USER/SMTP_PASS). Verification codes will only be logged.',
+        'No email provider configured (set EMAIL_WEBHOOK_URL, BREVO_API_KEY or SMTP_USER/SMTP_PASS). Verification codes will only be logged.',
       );
     } else {
       this.logger.log(`Email provider: ${this.provider} | From: ${this.fromAddress}`);
@@ -61,8 +71,47 @@ export class EmailService {
       return;
     }
 
-    // Render's free tier blocks outbound SMTP ports, so production uses
-    // Brevo's HTTPS API instead of nodemailer.
+    // Render's free tier blocks outbound SMTP ports, so production uses an
+    // HTTPS relay (Google Apps Script / Brevo) instead of nodemailer.
+    if (this.provider === 'webhook') {
+      try {
+        const response = await axios.post(
+          this.webhookUrl!,
+          {
+            token: this.webhookToken ?? '',
+            to,
+            subject,
+            html,
+            fromName: this.fromName,
+            fromAddress: this.fromAddress,
+          },
+          {
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            timeout: 20000,
+            maxRedirects: 5,
+          },
+        );
+        const body =
+          typeof response.data === 'string'
+            ? response.data
+            : JSON.stringify(response.data ?? {});
+        if (!body.includes('"ok":true') && !body.includes('"ok": true')) {
+          this.logger.error(`Email webhook unexpected response: ${body.slice(0, 500)}`);
+          throw new Error('Email delivery failed. Please try again later.');
+        }
+      } catch (error) {
+        const detail = axios.isAxiosError(error)
+          ? JSON.stringify(error.response?.data ?? error.message)
+          : String(error);
+        this.logger.error(`Email webhook send failed: ${detail.slice(0, 500)}`);
+        if (error instanceof Error && error.message === 'Email delivery failed. Please try again later.') {
+          throw error;
+        }
+        throw new Error('Email delivery failed. Please try again later.');
+      }
+      return;
+    }
+
     if (this.provider === 'brevo') {
       try {
         await axios.post(
