@@ -18,6 +18,7 @@ export const NOTIFICATION_TYPES = [
   'GROUP_JOIN_REQUEST',
   'GROUP_JOIN_APPROVED',
   'GROUP_JOIN_REJECTED',
+  'MESSAGE',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -27,7 +28,7 @@ export interface CreateNotificationInput {
   actorId?: string | null;
   type: NotificationType;
   targetId?: string | null;
-  targetType?: 'POST' | 'STORY' | 'USER' | 'GROUP' | null;
+  targetType?: 'POST' | 'STORY' | 'USER' | 'GROUP' | 'CONVERSATION' | null;
   message?: string | null;
 }
 
@@ -106,6 +107,69 @@ export class NotificationsService {
     const [view] = await this.toViews([row]);
     this.emit(input.userId, { type: 'notification', data: view });
     return view;
+  }
+
+  /**
+   * One live notification per unread conversation. New messages refresh the
+   * snippet instead of flooding the bell with one row per bubble.
+   */
+  async createMessageNotification(input: {
+    userId: string;
+    actorId: string;
+    conversationId: string;
+    message: string;
+  }) {
+    if (input.actorId === input.userId) return null;
+
+    const existing = await this.prisma.notification.findFirst({
+      where: {
+        userId: input.userId,
+        actorId: input.actorId,
+        type: 'MESSAGE',
+        targetType: 'CONVERSATION',
+        targetId: input.conversationId,
+        isRead: false,
+      },
+      select: { id: true },
+    });
+
+    const data = {
+      userId: input.userId,
+      actorId: input.actorId,
+      type: 'MESSAGE',
+      targetId: input.conversationId,
+      targetType: 'CONVERSATION',
+      message: input.message,
+    };
+
+    const row = existing
+      ? await this.prisma.notification.update({
+          where: { id: existing.id },
+          data: { message: input.message, createdAt: new Date() },
+          select: NOTIFICATION_SELECT,
+        })
+      : await this.prisma.notification.create({
+          data,
+          select: NOTIFICATION_SELECT,
+        });
+
+    const [view] = await this.toViews([row]);
+    this.emit(input.userId, { type: 'notification', data: view });
+    return view;
+  }
+
+  async markConversationRead(userId: string, conversationId: string) {
+    const result = await this.prisma.notification.updateMany({
+      where: {
+        userId,
+        type: 'MESSAGE',
+        targetType: 'CONVERSATION',
+        targetId: conversationId,
+        isRead: false,
+      },
+      data: { isRead: true },
+    });
+    return { updated: result.count };
   }
 
   async list(userId: string, query: NotificationQueryDto) {
@@ -225,8 +289,16 @@ export class NotificationsService {
           .filter(Boolean) as string[],
       ),
     ];
+    const conversationIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.targetType === 'CONVERSATION')
+          .map((row) => row.targetId)
+          .filter(Boolean) as string[],
+      ),
+    ];
 
-    const [actors, posts, users, groups] = await Promise.all([
+    const [actors, posts, users, groups, conversations] = await Promise.all([
       actorIds.length
         ? this.prisma.user.findMany({ where: { id: { in: actorIds } }, select: ACTOR_SELECT })
         : Promise.resolve([]),
@@ -251,12 +323,21 @@ export class NotificationsService {
             select: { id: true, slug: true, name: true, avatarUrl: true },
           })
         : Promise.resolve([]),
+      conversationIds.length
+        ? this.prisma.conversation.findMany({
+            where: { id: { in: conversationIds } },
+            select: { id: true, name: true, avatarUrl: true },
+          })
+        : Promise.resolve([]),
     ]);
 
     const actorMap = new Map(actors.map((actor) => [actor.id, actor]));
     const postMap = new Map(posts.map((post) => [post.id, post]));
     const userMap = new Map(users.map((user) => [user.id, user]));
     const groupMap = new Map(groups.map((group) => [group.id, group]));
+    const conversationMap = new Map(
+      conversations.map((conversation) => [conversation.id, conversation]),
+    );
 
     return rows.map((row) => {
       let target: Record<string, unknown> | null = null;
@@ -280,6 +361,11 @@ export class NotificationsService {
         const group = groupMap.get(row.targetId);
         if (group) {
           target = { kind: 'group', ...group };
+        }
+      } else if (row.targetType === 'CONVERSATION' && row.targetId) {
+        const conversation = conversationMap.get(row.targetId);
+        if (conversation) {
+          target = { kind: 'conversation', ...conversation };
         }
       }
 

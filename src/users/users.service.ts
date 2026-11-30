@@ -10,10 +10,12 @@ import { Prisma } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MessagesService } from '../messages/messages.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { PaginationDto } from './dto/pagination.dto';
+import { CreateReportDto } from './dto/create-report.dto';
 
 const PROFILE_SELECT = {
   id: true,
@@ -75,6 +77,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly messages: MessagesService,
   ) {}
 
   // ── Profiles ──────────────────────────────────────────────────────────────
@@ -339,6 +342,9 @@ export class UsersService {
       select: { followerId: true },
     });
     if (existing) {
+      await this.messages
+        .ensureContact(viewerId, target.id)
+        .catch(() => undefined);
       return { status: 'following', changed: false, isFriend: await this.areFriends(viewerId, target.id) };
     }
 
@@ -398,6 +404,10 @@ export class UsersService {
         });
       }
     });
+
+    await this.messages
+      .ensureContact(viewerId, target.id)
+      .catch(() => undefined);
 
     await this.notifications
       .create({
@@ -609,6 +619,10 @@ export class UsersService {
       }
     });
 
+    await this.messages
+      .ensureContact(userId, request.senderId)
+      .catch(() => undefined);
+
     await this.notifications
       .create({
         userId: request.senderId,
@@ -771,6 +785,40 @@ export class UsersService {
       where: { blockerId: userId, blockedId: target.id },
     });
     return { blocked: false, changed: result.count > 0 };
+  }
+
+  async reportUser(userId: string, username: string, dto: CreateReportDto) {
+    const target = await this.getTarget(username);
+    if (target.id === userId) {
+      throw new BadRequestException('You cannot report yourself.');
+    }
+
+    const recent = await this.prisma.report.findFirst({
+      where: {
+        reporterId: userId,
+        targetId: target.id,
+        targetType: 'USER',
+        createdAt: { gt: new Date(Date.now() - 10 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+    if (recent) {
+      throw new ConflictException(
+        'You already reported this account. Our team is reviewing it.',
+      );
+    }
+
+    await this.prisma.report.create({
+      data: {
+        reporterId: userId,
+        targetId: target.id,
+        targetType: 'USER',
+        reason: dto.reason,
+        details: dto.details?.trim() || null,
+      },
+    });
+
+    return { reported: true };
   }
 
   async listBlocked(userId: string) {

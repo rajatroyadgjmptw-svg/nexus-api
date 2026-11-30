@@ -21,6 +21,7 @@ import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { PaginationDto } from './dto/pagination.dto';
 import { SearchUsersDto } from './dto/search-users.dto';
+import { CreateReportDto } from './dto/create-report.dto';
 
 @ApiTags('users')
 @Controller('users')
@@ -222,5 +223,18 @@ export class UsersController {
   @ApiOperation({ summary: 'Unblock a user' })
   unblock(@GetUser('id') userId: string, @Param('username') username: string) {
     return this.users.unblockUser(userId, username);
+  }
+
+  @Post(':username/report')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Report an account to the moderation team' })
+  report(
+    @GetUser('id') userId: string,
+    @Param('username') username: string,
+    @Body() dto: CreateReportDto,
+  ) {
+    return this.users.reportUser(userId, username, dto);
   }
 }

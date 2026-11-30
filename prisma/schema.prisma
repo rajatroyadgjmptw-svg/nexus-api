@@ -471,9 +471,13 @@ model ConversationMember {
   role           MemberRole   @default(MEMBER)
   joinedAt       DateTime     @default(now())
   lastReadAt     DateTime?
+  // Denormalised inbox state, updated atomically with messages and reads.
+  unreadCount    Int          @default(0)
+  isMuted        Boolean      @default(false)
+  isArchived     Boolean      @default(false)
 
   @@id([conversationId, userId])
-  @@index([userId])
+  @@index([userId, isArchived])
   @@map("conversation_members")
 }
 
@@ -491,6 +495,10 @@ model Message {
   type           MessageType  @default(TEXT)
   content        String?      @db.Text
   mediaUrl       String?
+  mediaType      String?      @db.VarChar(100)
+  fileName       String?      @db.VarChar(255)
+  fileSize       Int?
+  durationSeconds Int?
   replyToId      String?
   replyTo        Message?     @relation("MessageReplies", fields: [replyToId], references: [id])
   replies        Message[]    @relation("MessageReplies")
@@ -498,10 +506,14 @@ model Message {
   isDeleted      Boolean      @default(false)
   readBy         Json         @default("[]")
   reactions      Json         @default("{}")
+  // Client-generated idempotency key so retries never duplicate a message.
+  clientKey      String?      @db.VarChar(64)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
+  @@unique([conversationId, senderId, clientKey])
   @@index([conversationId, createdAt])
+  @@index([senderId])
   @@map("messages")
 }
 
