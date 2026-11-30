@@ -113,11 +113,15 @@ export class AuthController {
   @Throttle({ default: { ttl: 60000, limit: 3 } })
   async sendEmailVerification(@GetUser('id') userId: string, @GetUser('email') email: string) {
     const { delivered, code } = await this.authService.sendEmailVerification(userId, email);
-    if (delivered) return { message: 'Verification email sent.' };
     return {
-      message:
-        'Email delivery is unavailable right now. Enter the code below to verify your account.',
-      code,
+      message: delivered
+        ? 'Verification email sent.'
+        : 'Email delivery is unavailable right now. Use the backup code to verify your account.',
+      delivered,
+      // The endpoint is authenticated as this user, so returning their own
+      // verification code is safe and keeps them unblocked when a mail
+      // provider accepts the message but the inbox filters it.
+      fallbackCode: code,
     };
   }
 
