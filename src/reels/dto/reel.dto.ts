@@ -18,7 +18,7 @@ import {
 } from 'class-validator';
 import { CursorQueryDto } from '../../posts/dto/cursor-query.dto';
 
-export const REEL_MAX_SECONDS = 180;
+export const REEL_MAX_SECONDS = 60;
 export const REEL_MAX_SEGMENTS = 6;
 export const REEL_MAX_OVERLAYS = 8;
 

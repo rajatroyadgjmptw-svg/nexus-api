@@ -163,6 +163,9 @@ export class PostAccessService {
         type: true,
         caption: true,
         mediaUrls: true,
+        musicId: true,
+        audioTitle: true,
+        audioArtist: true,
         groupId: true,
       },
     });

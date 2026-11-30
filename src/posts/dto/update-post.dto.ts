@@ -27,6 +27,24 @@ export class UpdatePostDto {
   @Type(() => MediaItemDto)
   media?: MediaItemDto[];
 
+  @ApiPropertyOptional({ description: 'Attach an audio track by its Nexus music id.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  musicId?: string;
+
+  @ApiPropertyOptional({ example: 'Golden hour' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  audioTitle?: string;
+
+  @ApiPropertyOptional({ example: 'Nova' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  audioArtist?: string;
+
   @ApiPropertyOptional({ enum: ['PUBLIC', 'FOLLOWERS', 'FRIENDS', 'CLOSE_FRIENDS', 'PRIVATE'] })
   @IsOptional()
   @IsIn(['PUBLIC', 'FOLLOWERS', 'FRIENDS', 'CLOSE_FRIENDS', 'PRIVATE'])

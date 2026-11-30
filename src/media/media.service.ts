@@ -178,8 +178,8 @@ export class MediaService {
     if (!allowedTypes.includes(file.mimetype)) {
       throw new UnsupportedMediaTypeException('Invalid video type. Use MP4, MOV, AVI, or WebM.');
     }
-    if (file.size > 500 * 1024 * 1024) {
-      throw new PayloadTooLargeException('Video too large. Maximum size is 500 MB.');
+    if (file.size > 1000 * 1024 * 1024) {
+      throw new PayloadTooLargeException('Video too large. Maximum size is 1000 MB.');
     }
   }
 

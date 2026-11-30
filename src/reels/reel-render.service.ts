@@ -32,7 +32,7 @@ export interface ReelRenderResult {
   durationSeconds: number;
 }
 
-const MAX_RENDER_SECONDS = 180;
+const MAX_RENDER_SECONDS = 60;
 const RENDITIONS = [
   { name: '720p', width: 720, height: 1280, crf: 22, bandwidth: 2_800_000 },
   { name: '540p', width: 540, height: 960, crf: 24, bandwidth: 1_600_000 },

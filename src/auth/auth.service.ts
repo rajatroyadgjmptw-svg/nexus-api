@@ -286,9 +286,23 @@ export class AuthService {
   }
 
   // ── Password Reset ────────────────────────────────────────────────────────
+  /** Emails are stored lowercase; accept any casing and stray whitespace. */
+  private identifierWhere(identifier: string) {
+    const raw = identifier.trim();
+    const lower = raw.toLowerCase();
+    return {
+      OR: [
+        { email: lower },
+        { email: raw },
+        { username: lower },
+        { phone: raw },
+      ],
+    };
+  }
+
   async sendPasswordReset(identifier: string) {
     const user = await this.prisma.user.findFirst({
-      where: { OR: [{ email: identifier }, { phone: identifier }] },
+      where: this.identifierWhere(identifier),
     });
     if (!user) return; // Don't reveal user existence
 
@@ -300,7 +314,19 @@ export class AuthService {
     });
 
     if (user.email) {
-      await this.emailService.sendPasswordResetEmail(user.email, code);
+      try {
+        await this.emailService.sendPasswordResetEmail(user.email, code);
+        this.logger.log(`Password reset email accepted for ${user.email}`);
+      } catch (error) {
+        this.logger.error(
+          `Password reset email to ${user.email} failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        throw new BadRequestException(
+          'We could not send the reset email. Please try again in a minute.',
+        );
+      }
     } else if (user.phone) {
       await this.smsService.sendOtp(user.phone, code);
     }
@@ -308,7 +334,7 @@ export class AuthService {
 
   async resetPassword(identifier: string, code: string, newPassword: string) {
     const user = await this.prisma.user.findFirst({
-      where: { OR: [{ email: identifier }, { phone: identifier }] },
+      where: this.identifierWhere(identifier),
     });
     if (!user) throw new BadRequestException('User not found.');
 

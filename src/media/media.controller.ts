@@ -53,9 +53,9 @@ export class MediaController {
   }
 
   @Post('video')
-  @ApiOperation({ summary: 'Upload a video (max 500 MB)' })
+  @ApiOperation({ summary: 'Upload a video (max 1000 MB)' })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(upload(500 * 1024 * 1024))
+  @UseInterceptors(upload(1000 * 1024 * 1024))
   async uploadVideo(
     @UploadedFile() file: Express.Multer.File,
     @Query('folder') folder?: string,

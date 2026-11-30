@@ -66,6 +66,7 @@ export class PostsService {
     const type = this.resolveType(dto.type, media);
     const publishedAt = dto.isDraft || scheduledAt ? null : new Date();
     const groupId = dto.groupId?.trim() || null;
+    const audio = await this.resolveAudio(dto.musicId, dto.audioTitle, dto.audioArtist);
 
     if (groupId) {
       const membership = await this.prisma.groupMember.findUnique({
@@ -90,6 +91,9 @@ export class PostsService {
           hashtags: this.extractHashtags(caption),
           durationSeconds: media.find((item) => item.type === 'video')?.durationSeconds ?? null,
           aspectRatio: this.aspectRatio(media),
+          musicId: audio.musicId,
+          audioTitle: audio.title,
+          audioArtist: audio.artist,
           groupId,
           isDraft: Boolean(dto.isDraft),
           isScheduled: Boolean(scheduledAt),
@@ -161,6 +165,14 @@ export class PostsService {
     }
 
     const type = dto.media !== undefined ? this.resolveType(undefined, media) : existing.type;
+    const audio =
+      dto.musicId !== undefined || dto.audioTitle !== undefined || dto.audioArtist !== undefined
+        ? await this.resolveAudio(
+            dto.musicId !== undefined ? dto.musicId : existing.musicId,
+            dto.audioTitle !== undefined ? dto.audioTitle : existing.audioTitle,
+            dto.audioArtist !== undefined ? dto.audioArtist : existing.audioArtist,
+          )
+        : null;
 
     const post = await this.prisma.post.update({
       where: { id: postId },
@@ -173,6 +185,13 @@ export class PostsService {
         aspectRatio: this.aspectRatio(media),
         hashtags: this.extractHashtags(caption),
         editedAt: new Date(),
+        ...(audio
+          ? {
+              musicId: audio.musicId,
+              audioTitle: audio.title,
+              audioArtist: audio.artist,
+            }
+          : {}),
         ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
         ...(dto.location !== undefined ? { location: dto.location.trim() || null } : {}),
         ...(dto.tags !== undefined ? { tags: this.cleanTags(dto.tags) } : {}),
@@ -866,6 +885,34 @@ export class PostsService {
       if (output.size >= 30) break;
     }
     return [...output];
+  }
+
+  private async resolveAudio(
+    musicId?: string | null,
+    audioTitle?: string | null,
+    audioArtist?: string | null,
+  ): Promise<{
+    musicId: string | null;
+    title: string | null;
+    artist: string | null;
+  }> {
+    const title = audioTitle?.trim() || null;
+    const artist = audioArtist?.trim() || null;
+    const id = musicId?.trim() || null;
+
+    if (!id) return { musicId: null, title, artist };
+
+    const track = await this.prisma.musicTrack.findUnique({
+      where: { id },
+      select: { id: true, title: true, artist: true },
+    });
+    if (!track) throw new BadRequestException('That soundtrack could not be found.');
+
+    return {
+      musicId: track.id,
+      title: title ?? track.title,
+      artist: artist ?? track.artist,
+    };
   }
 
   private aspectRatio(media: MediaItem[]): string | null {
